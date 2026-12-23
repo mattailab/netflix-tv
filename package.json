@@ -1,0 +1,10 @@
+{
+  "name": "netflix-tv-browse",
+  "appName": "Netflix Browse Test",
+  "version": "0.2.0",
+  "description": "Opens the Netflix website with remote control navigation and a playback check.",
+  "packageType": "mods",
+  "websiteURL": "https://www.netflix.com/browse",
+  "main": "netflix-tv.js",
+  "keys": ["MediaPlayPause", "ColorF2Yellow"]
+}
