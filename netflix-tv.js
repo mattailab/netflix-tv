@@ -1,4 +1,4 @@
-/* Netflix Browse Test 0.2.0: remote control navigation plus a playback check.
+/* Netflix Browse Test 0.3.0: remote control navigation plus a playback check.
    Runs only on netflix.com. Sends nothing anywhere and does not touch DRM. */
 (function () {
   'use strict';
@@ -6,7 +6,7 @@
   if (window.__nfTv) return;
   window.__nfTv = true;
 
-  var KEY = { ENTER: 13, LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, BACK: 10009, PLAYPAUSE: 10252, YELLOW: 405, IME_DONE: 65376, IME_CANCEL: 65385 };
+  var KEY = { ENTER: 13, LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, BACK: 10009, PLAYPAUSE: 10252, YELLOW: 405, BLUE: 406, IME_DONE: 65376, IME_CANCEL: 65385 };
   var SELECTOR = 'a[href],button,input,select,textarea,[role="button"],[role="link"],[tabindex="0"]';
   var current = null, ring, panel, lines = {};
 
@@ -43,6 +43,58 @@
       note('Video ' + type + (type === 'error' && v.error ? ' ' + v.error.code + ' ' + (v.error.message || '') : ''));
     }, true);
   });
+
+  // Apps on Samsung TVs do not name their Chromium version the way the TV's own browser does,
+  // so Netflix cannot recognise them. Use the TV browser's format with the real engine version.
+  var identity = 'as the TV app';
+  function identify() {
+    var ua = navigator.userAgent;
+    if (/Chrome\/\d/.test(ua)) { identity = 'as the TV browser'; return false; }
+    var engine = (ua.match(/Gecko\) (?:Version\/)?(\d{2,3}\.[\d.]+)/) || [])[1];
+    var tizenVersion = (ua.match(/Tizen ([\d.]+)/) || [])[1];
+    if (!engine || !tizenVersion) { identity = 'unknown: ' + ua.slice(-60); return false; }
+    var tries = 0;
+    try { tries = +sessionStorage.getItem('nfTvId') || 0; } catch (e) {}
+    if (tries >= 2) { identity = 'as the TV app (change did not stick)'; return false; }
+    if (!window.tizen || !tizen.websetting) { identity = 'as the TV app (cannot change here)'; return false; }
+    try {
+      sessionStorage.setItem('nfTvId', String(tries + 1));
+      tizen.websetting.setUserAgentString('Mozilla/5.0 (SMART-TV; Linux; Tizen ' + tizenVersion +
+        ') AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/6.0 Chrome/' + engine + ' TV Safari/537.36');
+    } catch (e) { identity = 'as the TV app (' + e.name + ')'; return false; }
+    setTimeout(function () { location.replace('https://www.netflix.com/browse'); }, 800);
+    identity = 'switching, page will reload';
+    return true;
+  }
+
+  // Blue button: ask the installed Netflix app to open the highlighted title
+  function titleId() {
+    var el = current, id = null;
+    for (var i = 0; el && i < 5 && !id; i++, el = el.parentElement) {
+      var links = [el].concat(i < 3 ? [].slice.call(el.querySelectorAll('a[href]'), 0, 1) : []);
+      links.forEach(function (a) {
+        var m = a && a.getAttribute && (a.getAttribute('href') || '').match(/(?:\/watch\/|\/title\/|[?&]jbv=)(\d+)/);
+        if (m && !id) id = m[1];
+      });
+    }
+    return id;
+  }
+  function handoff() {
+    var id = titleId() || '80057281', url = 'https://www.netflix.com/title/' + id, n = 0;
+    if (!window.tizen || !tizen.ApplicationControl) { note('Handoff: not available here'); return; }
+    try { n = +sessionStorage.getItem('nfTvHandoff') || 0; sessionStorage.setItem('nfTvHandoff', String((n + 1) % 3)); } catch (e) {}
+    var link = 'm=' + url + '&source_type=4', eden = 'http://samsung.com/appcontrol/operation/eden_resume', control;
+    if (n === 0) control = new tizen.ApplicationControl(eden, null, null, null, [new tizen.ApplicationControlData('PAYLOAD', [link])]);
+    else if (n === 1) control = new tizen.ApplicationControl(eden, null, null, null, [new tizen.ApplicationControlData('PAYLOAD', [JSON.stringify({ values: link })])]);
+    else control = new tizen.ApplicationControl('http://tizen.org/appcontrol/operation/view', url);
+    var apps = ['3201907018807', '11101200001'];
+    (function launch(i) {
+      function failed(e) { if (i + 1 < apps.length) launch(i + 1); else note('Handoff ' + (n + 1) + ' failed: ' + e.name); }
+      try {
+        tizen.application.launchAppControl(control, apps[i], function () { note('Handoff ' + (n + 1) + ' sent, title ' + id); }, failed);
+      } catch (e) { failed(e); }
+    })(0);
+  }
 
   function watching() { return location.pathname.indexOf('/watch') === 0; }
   function isText(el) {
@@ -145,6 +197,7 @@
   window.addEventListener('keydown', function (e) {
     var k = e.keyCode, video = document.querySelector('video');
     if (k === KEY.YELLOW) { stop(e); panel.style.display = panel.style.display === 'none' ? 'block' : 'none'; return; }
+    if (k === KEY.BLUE) { stop(e); handoff(); return; }
     if (k === KEY.PLAYPAUSE && video) { stop(e); if (video.paused) video.play(); else video.pause(); return; }
     if (k === KEY.BACK) { stop(e); history.back(); return; }
     if (k === KEY.IME_DONE || k === KEY.IME_CANCEL) { if (document.activeElement) document.activeElement.blur(); return; }
@@ -187,8 +240,10 @@
     document.documentElement.appendChild(panel);
 
     var ua = navigator.userAgent;
-    line('title', 'Netflix playback check (yellow button hides this)');
+    line('title', 'Netflix check 0.3.0 (yellow hides, blue opens in app)');
     line('ua', 'Tizen ' + ((ua.match(/Tizen ([\d.]+)/) || [])[1] || '?') + ', Chrome ' + ((ua.match(/Chrome\/(\d+)/) || [])[1] || '?'));
+    identify();
+    line('id', 'Identified ' + identity);
     line('wv', 'Widevine: checking'); line('pr', 'PlayReady: checking'); line('result', 'Result: checking');
     line('video', 'Video: not started');
     logBox = document.createElement('div');
